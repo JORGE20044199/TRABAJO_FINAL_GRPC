@@ -1,0 +1,79 @@
+plugins {
+    id 'java'
+    id 'com.google.protobuf' version '0.9.4'
+}
+
+description = "SDGT - Sistema distribuido gRPC"
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation files('lib/Registry.jar')
+    implementation 'org.json:json:20200518'
+    implementation 'io.grpc:grpc-netty-shaded:1.33.1'
+    implementation 'io.grpc:grpc-protobuf:1.33.1'
+    implementation 'io.grpc:grpc-stub:1.33.1'
+    implementation 'com.google.protobuf:protobuf-java:3.13.0'
+    compileOnly 'org.apache.tomcat:annotations-api:6.0.53'
+}
+
+protobuf {
+    protoc {
+        artifact = 'com.google.protobuf:protoc:3.13.0'
+    }
+    plugins {
+        grpc {
+            artifact = 'io.grpc:protoc-gen-grpc-java:1.33.1'
+        }
+    }
+    generateProtoTasks {
+        all().each { task ->
+            task.plugins {
+                grpc {}
+            }
+        }
+    }
+}
+
+def prop = { String name, Object defVal -> (project.findProperty(name) ?: defVal).toString() }
+def registryHost = prop('registryHost', 'localhost')
+def grpcPort = prop('grpcPort', 9002)
+def protobufPort = prop('protobufPort', 9000)
+def jsonPort = prop('jsonPort', 9001)
+def serviceHost = prop('serviceHost', 'localhost')
+def servicePort = prop('servicePort', 8000)
+def nodeName = prop('nodeName', 'test')
+def message = prop('message', 'Hello you')
+def regOn = prop('regOn', 'false')
+def auto = prop('auto', '0')
+
+tasks.register('runRegistry', JavaExec) {
+    group = 'registry'
+    description = 'Run Registry (localhost)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'registry.Server'
+    args protobufPort, jsonPort, grpcPort
+}
+
+tasks.register('runRegistryServer') {
+    dependsOn 'runRegistry'
+}
+
+tasks.register('runNode', JavaExec) {
+    group = 'sdgt'
+    description = 'Run service node'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'example.grpcclient.Node'
+    args registryHost, grpcPort, serviceHost, servicePort, nodeName, regOn
+}
+
+tasks.register('runClient', JavaExec) {
+    group = 'sdgt'
+    description = 'Run client'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'example.grpcclient.EchoClient'
+    standardInput = System.in
+    args serviceHost, servicePort, registryHost, grpcPort, message, regOn, auto
+}

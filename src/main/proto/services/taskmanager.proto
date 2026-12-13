@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "service";
+option java_outer_classname = "TaskManagerProto";
+
+package services;
+
+service TaskManager {
+  rpc addTask (AddTaskReq) returns (AddTaskRes) {}
+  rpc listTasks (ListTasksReq) returns (ListTasksRes) {}
+  rpc completeTask (CompleteTaskReq) returns (CompleteTaskRes) {}
+}
+
+enum TaskPriority {
+  PRIORITY_LOW = 0;
+  PRIORITY_MEDIUM = 1;
+  PRIORITY_HIGH = 2;
+}
+
+enum TaskFilter {
+  FILTER_ALL = 0;
+  FILTER_PENDING = 1;
+  FILTER_DONE = 2;
+}
+
+message Task {
+  int32 id = 1;
+  string owner = 2;
+  string title = 3;
+  TaskPriority priority = 4;
+  bool done = 5;
+}
+
+message AddTaskReq {
+  string owner = 1;
+  string title = 2;
+  TaskPriority priority = 3;
+}
+
+message AddTaskRes {
+  bool isSuccess = 1;
+  string error = 2;     // por ejemplo: titulo vacio -- isSuccess seria false
+  Task task = 3;        // la tarea creada
+}
+
+message ListTasksReq {
+  string owner = 1;
+  TaskFilter filter = 2;
+}
+
+message ListTasksRes {
+  bool isSuccess = 1;
+  string error = 2;
+  repeated Task tasks = 3;   // campo repetido
+  int32 pendingCount = 4;    // cuantas tareas pendientes tiene el usuario
+}
+
+message CompleteTaskReq {
+  string owner = 1;
+  int32 id = 2;
+}
+
+message CompleteTaskRes {
+  bool isSuccess = 1;
+  string error = 2;     // id inexistente o tarea ya completada
+  Task task = 3;        // la tarea ya marcada como hecha
+}

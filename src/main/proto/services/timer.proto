@@ -1,0 +1,36 @@
+
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "service";
+option java_outer_classname = "TimerProto";
+
+package services;
+import "google/protobuf/empty.proto";
+
+service Timer {
+  rpc start (TimerRequest) returns (TimerResponse) {}
+  rpc check (TimerRequest) returns (TimerResponse) {}
+  rpc close (TimerRequest) returns (TimerResponse) {}
+  rpc list (google.protobuf.Empty) returns (TimerList) {}
+}
+
+message TimerRequest {
+  string name = 1;
+}
+
+message TimerResponse {
+  bool isSuccess = 1;
+  Time timer = 2;
+  string error = 3; 
+}
+
+// Returns a list of Timers
+message TimerList {
+    repeated Time timers = 1;
+}
+
+message Time {
+  string name = 1;  
+  double secondsPassed = 2;
+}
