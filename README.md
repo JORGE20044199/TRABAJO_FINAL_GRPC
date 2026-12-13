@@ -1,6 +1,6 @@
 # Sistema Distribuido con gRPC, Descubrimiento Dinámico, Balanceo Round-Robin y Tolerancia a Fallos
 
-En este proyecto construimos un sistema distribuido cliente-servidor en Java 21 con Gradle 9 utilizando gRPC y Protocol Buffers. A lo largo del desarrollo pasamos desde una comunicación directa contra un solo servidor local hasta una red dinámica con múltiples nodos registrados en un servidor central de descubrimiento (`Registry`), incorporando selección manual de réplicas, balanceo de carga secuencial con Round-Robin y recuperación ante caídas de nodos en caliente.
+En este proyecto construimos un sistema distribuido cliente-servidor usando Java 21 con Gradle 9 usando gRPC y Protocol Buffers, asi que a lo largo del desarrollo pasaremos desde una comunicación directa contra un solo servidor local hasta una red dinámica con múltiples nodos registrados en un servidor central de descubrimiento (`Registry`), incorporando selección manual de réplicas, balanceo de carga secuencial con Round-Robin y recuperación ante caídas de nodos en caliente.
 
 ---
 
