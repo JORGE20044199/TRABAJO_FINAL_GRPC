@@ -36,8 +36,76 @@ public class EchoClient {
   private BufferedReader reader;
   private String nodeAddress;
   private boolean nodeFailed;
+  private boolean otherRpcError;
   private String registryAddress = "";
-  private final Map<SupportedService, Integer> roundRobin = new EnumMap<>(SupportedService.class);
+  private final Map<SupportedService, NodeEntry> lastRoundRobin = new EnumMap<>(SupportedService.class);
+  private final Set<String> deadNodes = new HashSet<>();
+
+  private static int compareNatural(String a, String b) {
+    int ia = 0;
+    int ib = 0;
+    int na = a.length();
+    int nb = b.length();
+    while (ia < na && ib < nb) {
+      char ca = a.charAt(ia);
+      char cb = b.charAt(ib);
+      if (Character.isDigit(ca) && Character.isDigit(cb)) {
+        int sa = ia;
+        while (ia < na && Character.isDigit(a.charAt(ia))) {
+          ia++;
+        }
+        int sb = ib;
+        while (ib < nb && Character.isDigit(b.charAt(ib))) {
+          ib++;
+        }
+        int za = sa;
+        while (za < ia - 1 && a.charAt(za) == '0') {
+          za++;
+        }
+        int zb = sb;
+        while (zb < ib - 1 && b.charAt(zb) == '0') {
+          zb++;
+        }
+        int lenA = ia - za;
+        int lenB = ib - zb;
+        if (lenA != lenB) {
+          return Integer.compare(lenA, lenB);
+        }
+        for (int k = 0; k < lenA; k++) {
+          char da = a.charAt(za + k);
+          char db = b.charAt(zb + k);
+          if (da != db) {
+            return Character.compare(da, db);
+          }
+        }
+      } else {
+        if (ca != cb) {
+          return Character.compare(ca, cb);
+        }
+        ia++;
+        ib++;
+      }
+    }
+    return Integer.compare(na - ia, nb - ib);
+  }
+
+  private static final Comparator<NodeEntry> NODE_ORDER = (a, b) -> {
+    int byName = compareNatural(a.name, b.name);
+    if (byName != 0) {
+      return byName;
+    }
+    int byHost = a.host.compareTo(b.host);
+    if (byHost != 0) {
+      return byHost;
+    }
+    return Integer.compare(a.port, b.port);
+  };
+
+  private enum AttemptResult {
+    SUCCESS,
+    NODE_DOWN,
+    OTHER_ERROR
+  }
 
   private enum SupportedService {
     ECHO("Echo", "services.Echo", "services.Echo/parrot", 1),
@@ -114,24 +182,25 @@ public class EchoClient {
     Status.Code code = e.getStatus().getCode();
     if (code == Status.Code.UNAVAILABLE || code == Status.Code.DEADLINE_EXCEEDED) {
       nodeFailed = true;
+      if (nodeAddress == null) {
+        if (code == Status.Code.DEADLINE_EXCEEDED) {
+          System.out.println("No se pudo conectar con el nodo (tiempo de espera agotado)");
+        } else {
+          System.out.println("No se pudo conectar con el nodo");
+        }
+      }
+      return;
     }
-    if (nodeAddress != null && nodeFailed) {
-      System.out.println("El nodo " + nodeAddress + " no responde"
-          + (code == Status.Code.DEADLINE_EXCEEDED ? " (tiempo de espera agotado)" : ""));
-    } else if (code == Status.Code.UNAVAILABLE) {
-      System.out.println("No se pudo conectar con el nodo");
-    } else if (code == Status.Code.DEADLINE_EXCEEDED) {
-      System.out.println("No se pudo conectar con el nodo (tiempo de espera agotado)");
-    } else if (code == Status.Code.UNIMPLEMENTED) {
+    otherRpcError = true;
+    if (code == Status.Code.UNIMPLEMENTED) {
       System.out.println("El nodo no ofrece este servicio");
     } else {
-      System.out.println("Error en la llamada RPC: " + code
-          + (e.getStatus().getDescription() != null ? " - " + e.getStatus().getDescription() : ""));
+      System.out.println("El servidor no pudo procesar la solicitud.");
     }
   }
 
   private static void handleUnexpected(Exception e) {
-    System.out.println("Error inesperado: " + e.getMessage());
+    System.out.println("No se pudo completar la operacion.");
   }
 
   public void askServerToParrot(String message) {
@@ -351,9 +420,9 @@ public class EchoClient {
     try {
       System.out.println(registry().getServices(GetServicesReq.newBuilder().build()));
     } catch (StatusRuntimeException e) {
-      System.out.println("No se pudo consultar el registry: " + e.getStatus().getCode());
+      System.out.println("No se pudo contactar el Registry");
     } catch (Exception e) {
-      handleUnexpected(e);
+      System.out.println("No se pudo contactar el Registry");
     }
   }
 
@@ -361,9 +430,9 @@ public class EchoClient {
     try {
       System.out.println(registry().findServer(FindServerReq.newBuilder().setServiceName(name).build()));
     } catch (StatusRuntimeException e) {
-      System.out.println("No se pudo consultar el registry: " + e.getStatus().getCode());
+      System.out.println("No se pudo contactar el Registry");
     } catch (Exception e) {
-      handleUnexpected(e);
+      System.out.println("No se pudo contactar el Registry");
     }
   }
 
@@ -371,9 +440,9 @@ public class EchoClient {
     try {
       System.out.println(registry().findServers(FindServersReq.newBuilder().setServiceName(name).build()));
     } catch (StatusRuntimeException e) {
-      System.out.println("No se pudo consultar el registry: " + e.getStatus().getCode());
+      System.out.println("No se pudo contactar el Registry");
     } catch (Exception e) {
-      handleUnexpected(e);
+      System.out.println("No se pudo contactar el Registry");
     }
   }
 
@@ -552,7 +621,6 @@ public class EchoClient {
   }
 
   private List<String> fetchRegistryServices() {
-    StatusRuntimeException lastErr = null;
     for (int attempt = 0; attempt < 5; attempt++) {
       try {
         ServicesListRes res = registry().getServices(GetServicesReq.newBuilder().build());
@@ -561,24 +629,18 @@ public class EchoClient {
         }
         return res.getServicesList();
       } catch (StatusRuntimeException e) {
-        lastErr = e;
         if (e.getStatus().getCode() != Status.Code.UNKNOWN) {
-          break;
+          return null;
         }
       } catch (Exception e) {
-        handleUnexpected(e);
         return null;
       }
-    }
-    if (lastErr != null) {
-      System.out.println("El Registry " + registryAddress + " no responde (" + lastErr.getStatus().getCode() + ")");
     }
     return null;
   }
 
   private List<NodeEntry> fetchNodes(SupportedService service, String methodName) {
     List<NodeEntry> nodes = new ArrayList<>();
-    StatusRuntimeException lastErr = null;
     for (int attempt = 0; attempt < 5; attempt++) {
       try {
         ServerListRes res = registry().findServers(
@@ -599,23 +661,15 @@ public class EchoClient {
             nodes.add(entry);
           }
         }
-        nodes.sort(Comparator.comparing((NodeEntry n) -> n.host)
-            .thenComparingInt(n -> n.port)
-            .thenComparing(n -> n.name));
+        nodes.sort(NODE_ORDER);
         return nodes;
       } catch (StatusRuntimeException e) {
-        lastErr = e;
         if (e.getStatus().getCode() != Status.Code.UNKNOWN) {
-          break;
+          return null;
         }
       } catch (Exception e) {
-        handleUnexpected(e);
         return null;
       }
-    }
-    if (lastErr != null) {
-      System.out.println("El Registry " + registryAddress + " no responde al buscar " + service.label
-          + " (" + lastErr.getStatus().getCode() + ")");
     }
     return null;
   }
@@ -627,6 +681,7 @@ public class EchoClient {
       return null;
     }
     List<NodeEntry> all = new ArrayList<>();
+    Set<String> inRegistry = new HashSet<>();
     for (SupportedService s : SupportedService.values()) {
       String queryMethod = null;
       for (String name : services) {
@@ -645,8 +700,13 @@ public class EchoClient {
       if (nodes == null) {
         return null;
       }
+      for (NodeEntry n : nodes) {
+        inRegistry.add(n.address());
+      }
       all.addAll(nodes);
     }
+    deadNodes.retainAll(inRegistry);
+    all.removeIf(n -> deadNodes.contains(n.address()));
     return all;
   }
 
@@ -664,7 +724,7 @@ public class EchoClient {
         System.out.println();
         System.out.println("===== SERVICIOS DISPONIBLES (Registry " + registryAddress + ") =====");
         if (entries == null) {
-          System.out.println("No se pudo contactar al Registry. Usa 'r' para reintentar o '0' para salir.");
+          System.out.println("No se pudo contactar el Registry");
         } else if (entries.isEmpty()) {
           System.out.println("No hay servicios soportados registrados en el Registry.");
         } else {
@@ -686,7 +746,12 @@ public class EchoClient {
           return;
         }
         if (choice.equals("r")) {
+          deadNodes.clear();
           needRefresh = true;
+          continue;
+        }
+        if (entries == null) {
+          System.out.println("No se pudo contactar el Registry. Usa 'r' para reintentar o '0' para salir.");
           continue;
         }
         if (choice.equals("a")) {
@@ -723,20 +788,37 @@ public class EchoClient {
     }
   }
 
+  private NodeEntry nextRoundRobinNode(SupportedService service, List<NodeEntry> liveNodes) {
+    NodeEntry last = lastRoundRobin.get(service);
+    if (last == null) {
+      return liveNodes.get(0);
+    }
+    for (NodeEntry n : liveNodes) {
+      if (NODE_ORDER.compare(n, last) > 0) {
+        return n;
+      }
+    }
+    return liveNodes.get(0);
+  }
+
   private void roundRobinFlow(List<NodeEntry> entries) throws InputClosedException {
     List<SupportedService> available = new ArrayList<>();
     for (SupportedService s : SupportedService.values()) {
       for (NodeEntry n : entries) {
-        if (n.service == s) {
+        if (n.service == s && !deadNodes.contains(n.address())) {
           available.add(s);
           break;
         }
       }
     }
+    if (available.isEmpty()) {
+      System.out.println("No hay nodos activos disponibles. Refresca la lista con 'r'.");
+      return;
+    }
     System.out.println("Servicios con balanceo automatico (round-robin):");
     for (int i = 0; i < available.size(); i++) {
       SupportedService s = available.get(i);
-      long count = entries.stream().filter(n -> n.service == s).count();
+      long count = entries.stream().filter(n -> n.service == s && !deadNodes.contains(n.address())).count();
       System.out.println(String.format("%2d) %-18s (%d nodo(s))", i + 1, s.label, count));
     }
     System.out.println(" 0) Volver");
@@ -747,10 +829,11 @@ public class EchoClient {
     SupportedService service = available.get(choice - 1);
     List<NodeEntry> nodes = new ArrayList<>();
     for (NodeEntry n : entries) {
-      if (n.service == service) {
+      if (n.service == service && !deadNodes.contains(n.address())) {
         nodes.add(n);
       }
     }
+    nodes.sort(NODE_ORDER);
     if (nodes.isEmpty()) {
       System.out.println("Ningun nodo ofrece " + service.label + ".");
       return;
@@ -759,66 +842,87 @@ public class EchoClient {
     if (action == null) {
       return;
     }
-    int counter = roundRobin.merge(service, 1, Integer::sum) - 1;
-    int pos = Math.floorMod(counter, nodes.size());
-    NodeEntry node = nodes.get(pos);
+    NodeEntry target = nextRoundRobinNode(service, nodes);
+    int pos = nodes.indexOf(target);
     System.out.println("Round-robin " + service.label + " [nodo " + (pos + 1) + "/" + nodes.size()
-        + "]: enviando peticion a nodo '" + node.name + "' (" + node.address() + ")");
-    executeWithFailover(node, action, entries);
-  }
-
-  private boolean readYesNo(String prompt) throws InputClosedException {
-    while (true) {
-      String ans = readLine(prompt).toLowerCase(Locale.ROOT);
-      if (ans.equals("s") || ans.equals("si")) {
-        return true;
-      }
-      if (ans.equals("n") || ans.equals("no")) {
-        return false;
-      }
-      System.out.println("Responde 's' para si o 'n' para no.");
+        + "]: enviando peticion a nodo '" + target.name + "' (" + target.address() + ")");
+    NodeEntry servedBy = executeWithFailover(target, action, entries);
+    if (servedBy != null) {
+      lastRoundRobin.put(service, servedBy);
     }
   }
 
-  private void executeWithFailover(NodeEntry node, Consumer<EchoClient> action, List<NodeEntry> lastKnown)
-      throws InputClosedException {
+  private static List<NodeEntry> orderAfter(NodeEntry anchor, List<NodeEntry> pool, Set<String> excluded) {
+    List<NodeEntry> sorted = new ArrayList<>();
+    Set<String> seen = new HashSet<>(excluded);
+    for (NodeEntry n : pool) {
+      if (seen.add(n.address())) {
+        sorted.add(n);
+      }
+    }
+    sorted.sort(NODE_ORDER);
+    List<NodeEntry> after = new ArrayList<>();
+    List<NodeEntry> before = new ArrayList<>();
+    for (NodeEntry n : sorted) {
+      if (NODE_ORDER.compare(n, anchor) > 0) {
+        after.add(n);
+      } else {
+        before.add(n);
+      }
+    }
+    after.addAll(before);
+    return after;
+  }
+
+  private NodeEntry executeWithFailover(NodeEntry node, Consumer<EchoClient> action, List<NodeEntry> lastKnown) {
     SupportedService service = node.service;
-    if (invokeOnNode(node, action)) {
-      return;
+    AttemptResult first = invokeOnNode(node, action);
+    if (first == AttemptResult.SUCCESS) {
+      return node;
+    }
+    if (first == AttemptResult.OTHER_ERROR) {
+      return null;
     }
     Set<String> failed = new HashSet<>();
     failed.add(node.address());
-    if (!readYesNo("Reintentar con otro nodo que ofrezca " + service.label + "? (s/n): ")) {
-      System.out.println("Volviendo al menu.");
-      return;
-    }
-    System.out.println("Consultando Registry (" + registryAddress + ") con findServers(\"" + service.method + "\")...");
-    List<NodeEntry> candidates = fetchNodes(service, service.method);
-    if (candidates == null) {
-      System.out.println("No se pudo consultar el Registry; probando con los ultimos nodos conocidos.");
-      candidates = new ArrayList<>();
+    deadNodes.add(node.address());
+    System.out.println("El nodo " + node.address() + " no responde. Reintentando automáticamente con otro nodo...");
+
+    List<NodeEntry> fetched = fetchNodes(service, service.method);
+    if (fetched == null) {
+      fetched = new ArrayList<>();
       if (lastKnown != null) {
         for (NodeEntry n : lastKnown) {
           if (n.service == service) {
-            candidates.add(n);
+            fetched.add(n);
           }
         }
       }
     }
+    Set<String> excluded = new HashSet<>(failed);
+    excluded.addAll(deadNodes);
+    List<NodeEntry> candidates = orderAfter(node, fetched, excluded);
+
     for (NodeEntry candidate : candidates) {
       if (failed.contains(candidate.address())) {
-        System.out.println("Saltando " + candidate.address() + " (ya fallo)");
         continue;
       }
-      if (invokeOnNode(candidate, action)) {
-        return;
+      AttemptResult res = invokeOnNode(candidate, action);
+      if (res == AttemptResult.SUCCESS) {
+        return candidate;
+      }
+      if (res == AttemptResult.OTHER_ERROR) {
+        return null;
       }
       failed.add(candidate.address());
+      deadNodes.add(candidate.address());
+      System.out.println("El nodo " + candidate.address() + " no responde. Reintentando automáticamente con otro nodo...");
     }
-    System.out.println("Ningun nodo que ofrezca " + service.label + " respondio. Volviendo al menu.");
+    System.out.println("Ningún nodo disponible para el servicio " + service.label + " respondió. Volviendo al menú.");
+    return null;
   }
 
-  private boolean invokeOnNode(NodeEntry node, Consumer<EchoClient> action) {
+  private AttemptResult invokeOnNode(NodeEntry node, Consumer<EchoClient> action) {
     System.out.println("Conectando a " + node.address() + " (nodo '" + node.name + "', servicio "
         + node.service.label + ")...");
     ManagedChannel ch = null;
@@ -827,13 +931,16 @@ public class EchoClient {
       EchoClient nodeClient = new EchoClient(ch, null);
       nodeClient.nodeAddress = node.address();
       action.accept(nodeClient);
-      if (!nodeClient.nodeFailed) {
-        System.out.println("[Peticion enviada a nodo '" + node.name + "' (" + node.address() + ")]");
+      if (nodeClient.nodeFailed) {
+        return AttemptResult.NODE_DOWN;
       }
-      return !nodeClient.nodeFailed;
+      if (nodeClient.otherRpcError) {
+        return AttemptResult.OTHER_ERROR;
+      }
+      System.out.println("Atendido por nodo '" + node.name + "' (" + node.address() + ")");
+      return AttemptResult.SUCCESS;
     } catch (Exception e) {
-      System.out.println("El nodo " + node.address() + " no responde (" + e.getMessage() + ")");
-      return false;
+      return AttemptResult.NODE_DOWN;
     } finally {
       shutdown(ch);
     }
@@ -1022,7 +1129,7 @@ public class EchoClient {
         client.runMenu();
       }
     } catch (Exception e) {
-      System.out.println("Error inesperado en el cliente: " + e.getMessage());
+      System.out.println("No se pudo iniciar el cliente.");
     } finally {
       shutdown(channel);
       shutdown(regChannel);

@@ -13,7 +13,7 @@ public class DiscoveryServers {
     InputStream in = null;
     OutputStream out = null;
     Socket clientSocket = null;
-    int listenPort = 9000; // default port
+    int listenPort = 9000;
 
     ArrayList<String> services = new ArrayList<>();
     net.Network network = null;
@@ -70,19 +70,19 @@ public class DiscoveryServers {
 
   public static void main(String[] args) {
     net.Network protoNet = new net.proto.Network();
-    
+
     DiscoveryThread pthread = new DiscoveryThread(9020, protoNet);
     pthread.addService("random");
     pthread.addService("lolcats");
     pthread.start();
-    
+
     DiscoveryThread pthread2 = new DiscoveryThread(9021, protoNet);
     pthread2.addService("random");
     pthread2.addService("tictac");
     pthread2.start();
 
     net.Network jsonNet = new net.json.Network();
-    
+
     DiscoveryThread thread = new DiscoveryThread(10020, jsonNet);
     thread.addService("random");
     thread.addService("lolcats");

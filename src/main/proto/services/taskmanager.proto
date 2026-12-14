@@ -40,8 +40,8 @@ message AddTaskReq {
 
 message AddTaskRes {
   bool isSuccess = 1;
-  string error = 2;     // por ejemplo: titulo vacio -- isSuccess seria false
-  Task task = 3;        // la tarea creada
+  string error = 2;  
+  Task task = 3;        
 }
 
 message ListTasksReq {
@@ -52,8 +52,8 @@ message ListTasksReq {
 message ListTasksRes {
   bool isSuccess = 1;
   string error = 2;
-  repeated Task tasks = 3;   // campo repetido
-  int32 pendingCount = 4;    // cuantas tareas pendientes tiene el usuario
+  repeated Task tasks = 3;  
+  int32 pendingCount = 4;  
 }
 
 message CompleteTaskReq {
@@ -63,6 +63,6 @@ message CompleteTaskReq {
 
 message CompleteTaskRes {
   bool isSuccess = 1;
-  string error = 2;     // id inexistente o tarea ya completada
-  Task task = 3;        // la tarea ya marcada como hecha
+  string error = 2;   
+  Task task = 3;        
 }

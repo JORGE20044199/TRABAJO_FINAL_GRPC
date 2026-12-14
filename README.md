@@ -1,241 +1,213 @@
-# Sistema Distribuido con gRPC, Descubrimiento Dinámico, Balanceo Round-Robin y Tolerancia a Fallos
+# Sistema Distribuido en gRPC con Registro Dinámico, Balanceo Round-Robin y Tolerancia a Fallos
 
-En este proyecto construimos un sistema distribuido cliente-servidor en Java 21 con Gradle 9 utilizando gRPC y Protocol Buffers. A lo largo del desarrollo pasamos desde una comunicación directa contra un solo servidor local hasta una red dinámica con múltiples nodos registrados en un servidor central de descubrimiento (`Registry`), incorporando selección manual de réplicas, balanceo de carga secuencial con Round-Robin y recuperación ante caídas de nodos en caliente.
+Autor: Jorge Carrillo Moran Gabriel  
+Materia: Sistemas Distribuidos, UIDE
 
----
-
-## Enlace al Screencast (Video Demostrativo)
-
-- **Video de demostración funcional:** [PENDIENTE: pegar aquí el enlace al screencast]
-
-En el video demostramos la compilación del proyecto, el modo automático y el menú local, el arranque del Registry junto con varias instancias de nodos servidores en distintos puertos, la consulta dinámica de servicios desde el cliente, la distribución secuencial de peticiones mediante Round-Robin y la prueba de tolerancia a fallos apagando un nodo activo en plena ejecución.
+En este trabajo desarrollamos un sistema distribuido cliente-servidor en Java 21 con Gradle 9 empleando gRPC y Protocol Buffers (`proto3`). Empezamos levantando servicios locales entre un nodo servidor y un cliente por consola, luego diseñamos e integramos nuestro propio servicio de gestión de tareas, y finalmente armamos una red dinámica donde varios nodos servidores se registran en un servidor central (`Registry`) mientras el cliente descubre los servicios disponibles en vivo, reparte las peticiones con Round-Robin y se recupera solo cuando algún nodo deja de responder.
 
 ---
 
-## 1. Resumen de lo que logramos y lo que no implementamos
+## Video Demostrativo (Screencast)
 
-Para dejar completamente claro el alcance entregado en esta práctica, detallamos qué partes quedaron terminadas y cuáles no se incluyeron por no formar parte de nuestra selección:
+- Enlace al screencast: https://youtu.be/2cJYXOsEvUg
 
-### Lo que sí logramos al 100%
-1. **Tarea 1 completa (Servicios locales, menú interactivo, modo automático y robustez):**
-   - Mantuvimos operativos los servicios base `Echo` y `Joke` junto con los comandos por defecto `gradle runNode` y `gradle runClient` sin requerir el Registry (`regOn=false`).
-   - Implementamos **2 de los 4 servicios** propuestos en los archivos `.proto` originales sin modificar ningún `.proto`: **`Timer`** (`TimerImpl.java`) y **`RockPaperScissors`** (`RockPaperScissorsImpl.java`).
-   - Construimos un menú interactivo por consola en `EchoClient.java` que valida todas las entradas del usuario (números fuera de rango, textos vacíos, letras donde van números o cierre de entrada) sin lanzar excepciones en pantalla.
-   - Implementamos el modo automático (`-Pauto=1`) que ejecuta por sí solo una batería completa de pruebas contra todos los servicios del nodo, incluyendo casos de error controlados, imprimiendo qué método llama y qué responde el servidor.
-2. **Tarea 2 completa (Diseño e implementación de nuestro propio servicio `TaskManager`):**
-   - Diseñamos `src/main/proto/services/taskmanager.proto` e implementamos `TaskManagerImpl.java`, un gestor de tareas multiusuario en memoria con soporte concurrente.
-   - Cumplimos los cuatro requisitos exigidos para el servicio propio: cuenta con 3 métodos RPC distintos (`addTask`, `listTasks`, `completeTask`), todas las solicitudes reciben parámetros de entrada, cada respuesta devuelve estructuras de datos distintas y `listTasks` retorna un campo repetido (`repeated Task tasks`) además del conteo total de tareas pendientes (`pendingCount`).
-   - Integramos el servicio tanto en la opción 5 del menú interactivo como en la secuencia de pruebas del modo automático.
-3. **Tarea 3 y Criterios de Rúbrica C1, C2, C3 y C4 completos (Red con Registry, Round-Robin y Tolerancia a Fallos):**
-   - **Registro automático con reintentos (C2):** mejoramos `Register.java` para que cada nodo intente registrarse en el Registry hasta 5 veces con pausas de 2 segundos y tiempo límite de 5 segundos por intento, sin tumbar el nodo si el Registry no está disponible.
-   - **Descubrimiento dinámico y múltiples nodos (C2):** cuando ejecutamos el cliente con `regOn=true`, antes de cada operación consultamos al Registry mediante `getServices()` y `findServers()`, filtramos únicamente los 5 servicios que nuestro cliente soporta y trabajamos con todas las instancias de nodos levantadas en paralelo.
-   - **Balanceo de carga Round-Robin (C3):** añadimos en el cliente el modo automático por servicio (`opción a`), que reparte secuencialmente las solicitudes entre todas las réplicas activas (`nodo 1 -> nodo 2 -> nodo 3 -> nodo 1`) e imprime en consola qué réplica atendió cada petición.
-   - **Detección de caída por timeout y reintento en nodo alternativo (C4):** todas las llamadas gRPC llevan un deadline de 5 segundos. Si un nodo está apagado o tarda más de la cuenta (`UNAVAILABLE` o `DEADLINE_EXCEEDED`), el cliente detecta el fallo, informa qué dirección no respondió, vuelve a consultar al Registry con `findServers()` y reenvía la misma petición a otro nodo disponible sin perder los datos que el usuario ya había ingresado.
+En el video mostramos paso a paso cómo compilamos el proyecto, cómo corremos el modo automático y el menú local, cómo levantamos el Registry junto con tres instancias de nodos en puertos distintos (`8001`, `8002` y `8003`), cómo el cliente reparte las solicitudes en orden secuencial con Round-Robin y qué ocurre cuando tumbamos un nodo en plena ejecución para comprobar que el cliente reintenta solo en otro nodo activo sin perder la operación.
+
+---
+
+## 1. Qué logramos hacer y qué dejamos fuera
+
+Tal como se pide en las instrucciones de entrega, dejamos detallado qué partes implementamos por completo y cuáles no incluimos:
+
+### Lo que logramos completar
+1. En la **Tarea 1** dejamos funcionando los comandos base `gradle runNode` y `gradle runClient` con sus valores predeterminados (`localhost:8000` y `regOn=false`), sin tocar ningún archivo `.proto` original ni romper `Echo` ni `Joke`. De los cuatro servicios propuestos en los `.proto` implementamos dos completos: `Timer` (`TimerImpl.java`) y `RockPaperScissors` (`RockPaperScissorsImpl.java`). También reescribimos `EchoClient.java` para tener un menú por consola fácil de usar que valida cualquier dato mal ingresado y agregamos el modo automático (`-Pauto=1`) que prueba todos los servicios directo contra el nodo sin pasar por el Registry.
+2. En la **Tarea 2** creamos nuestro propio servicio en `src/main/proto/services/taskmanager.proto` y lo programamos en `TaskManagerImpl.java`. Es un gestor de tareas por usuario que cumple las cuatro condiciones pedidas en la guía: tiene tres métodos distintos (`addTask`, `listTasks` y `completeTask`), todos reciben parámetros de entrada, cada método devuelve un tipo de respuesta diferente y `listTasks` incluye un campo repetido (`repeated Task tasks`) junto con el total de tareas pendientes del usuario (`pendingCount`). Lo sumamos tanto a la opción 5 del menú como al recorrido del modo automático.
+3. En la **Tarea 3** (y criterios **C1, C2, C3 y C4** de la rúbrica) conectamos toda la red con `Registry.jar` sobre gRPC:
+   - Programamos `Register.java` para que al levantar un nodo con `-PregOn=true` se registre solo en el Registry, reintentando hasta 5 veces cada 2 segundos si el Registry tarda en arrancar y manteniendo el nodo encendido aunque el Registry no aparezca.
+   - Adaptamos `EchoClient.java` para que cuando corremos con `-PregOn=true` consulte al Registry antes de mostrar las opciones y después de cada llamada, filtrando solo los cinco servicios que nuestro cliente soporta y operando con múltiples nodos al mismo tiempo.
+   - Implementamos el algoritmo de balanceo **Round-Robin** en la opción `a` del menú para que distribuya las solicitudes en orden (`nodo1`, `nodo2`, `nodo3`, `nodo1`...) sin saltarse ni repetir réplicas, excluyendo las que caigan.
+   - Implementamos **detección de fallos con timeout de 5 segundos y failover automático**: cuando un nodo elegido (ya sea por número o por Round-Robin) no responde, el cliente lo detecta, avisa en pantalla, vuelve a consultar `findServers` en el Registry y reenvía automáticamente la misma petición con los datos que ya habíamos escrito hacia otro nodo vivo, indicando al final qué nodo nos atendió.
 
 ### Lo que no implementamos
-- De los 4 archivos `.proto` opcionales de la Tarea 1 (donde se pedía elegir al menos 2), no implementamos `weather.proto` ni `hometowns.proto` porque seleccionamos `timer.proto` y `rockpaperscissors.proto`.
-- No utilizamos los puertos de protocolo JSON (`9001`) ni Protobuf crudo (`9000`) que abre `Registry.jar`, ya que la práctica especifica trabajar exclusivamente sobre el puerto gRPC (`9002`).
+1. De los cuatro archivos `.proto` opcionales que venían en la Tarea 1 (`timer`, `rockpaperscissors`, `weather` y `hometowns`), donde debíamos escoger al menos dos, no implementamos `weather.proto` ni `hometowns.proto` porque elegimos `timer.proto` y `rockpaperscissors.proto`.
+2. Tampoco usamos los puertos de sockets JSON (`9001`) ni Protobuf puro (`9000`) que levanta `Registry.jar`, porque toda la práctica trabaja únicamente con el puerto gRPC (`9002`).
+3. Cada nodo guarda sus datos en memoria y no los comparte con los demás, así que una tarea creada en `nodo1` no existe en `nodo2` y todo se reinicia si apagamos el nodo.
 
 ---
 
-## 2. Arquitectura del Sistema
+## 2. Arquitectura del Proyecto y Archivos Principales
 
-Nuestro proyecto se organiza alrededor de tres componentes independientes que se comunican mediante gRPC sobre HTTP/2 usando mensajes serializados con Protocol Buffers (`proto3`):
+El sistema se divide en tres partes que conversan por gRPC sobre HTTP/2: el servidor `Registry` (que viene en `lib/Registry.jar` y escucha por defecto en el puerto `9002`), una o varias instancias de `Node` (nuestros servidores de aplicaciones, por ejemplo en los puertos `8001`, `8002` y `8003`) y el cliente `EchoClient`.
 
-```
-                    +-----------------------------------+
-                    |         Registry Server           |
-                    |   (Registry.jar - Puerto 9002)    |
-                    +-----------------+-----------------+
-                                      |
-            1. register() al iniciar  |  2. getServices() y findServers()
-               y checkAlive()         |     antes de cada operacion
-                 +--------------------+--------------------+
-                 |                                         |
-                 v                                         v
-   +---------------------------+             +---------------------------+
-   |    Nodo Servidor 1        |             |    EchoClient (Cliente)   |
-   |  (Node - localhost:8001)  |<------------|  - Menu local / Registry  |
-   |  - EchoImpl               |  3. Llamada |  - Modo auto (-Pauto=1)   |
-   |  - JokeImpl               |     gRPC    |  - Balanceo Round-Robin   |
-   |  - TimerImpl              |   directa   |  - Failover con deadline  |
-   |  - RockPaperScissorsImpl  |   con 5s    +-------------+-------------+
-   |  - TaskManagerImpl        |   deadline                |
-   |  - RegistryAnswerImpl     |                           |
-   +---------------------------+                           |
-                                                           | 3. Balanceo o
-   +---------------------------+                           |    reintento si
-   |    Nodo Servidor 2        |                           |    falla Nodo 1
-   |  (Node - localhost:8002)  |<--------------------------+
-   |  (Mismos 5 servicios)     |
-   +---------------------------+
-```
+El flujo cuando trabajamos en red funciona así:
+1. Primero levantamos el `Registry` en `localhost:9002`.
+2. Luego levantamos varios procesos `Node` con `regOn=true` en distintos puertos. Cada nodo arranca su servidor gRPC y lanza su hilo `Register`, el cual llama a `register()` en el Registry. En ese instante el Registry se conecta de vuelta al nodo e invoca `RegistryAnswerImpl.getServices()` para anotar todos los métodos RPC que ofrece ese servidor.
+3. Cuando abrimos `EchoClient` con `regOn=true`, el cliente consulta al Registry con `getServices()` y `findServers()` para armar la lista real de nodos activos.
+4. En cada operación del usuario, el cliente abre un canal gRPC directo hacia el `host:port` del nodo elegido (o del nodo que toque por turno en Round-Robin), ejecuta la llamada con un tiempo límite de 5 segundos y cierra el canal al terminar. Si ese nodo cayó, busca otro nodo vivo en el Registry y completa ahí la solicitud sin interrumpirnos.
 
-### Estructura de archivos principales del código fuente
-Dentro del paquete `example.grpcclient` (ubicado en `src/main/java/examples/grpcClient/`) tenemos las siguientes clases:
-1. **`Node.java`**: levanta el servidor gRPC en el puerto configurado, registra las implementaciones de los servicios junto con `RegistryAnswerImpl`, recolecta los nombres completos de todos los métodos expuestos y, si `regOn` está en `true`, lanza el hilo `Register`.
-2. **`Register.java`**: hilo encargado de anunciar el nodo ante el Registry enviando su protocolo (`Grpc`), host, puerto, puerto de descubrimiento y nombre identificador.
-3. **`EchoImpl.java` y `JokeImpl.java`**: servicios iniciales para repetir mensajes (`parrot`) y consultar o agregar chistes en una pila del servidor.
-4. **`TimerImpl.java`**: cronómetro multi-instancia en el servidor que permite iniciar (`start`), consultar (`check`), cerrar (`close`) y listar (`list`) temporizadores identificados por nombre.
-5. **`RockPaperScissorsImpl.java`**: juego de Piedra, Papel o Tijera contra el servidor con jugadas aleatorias y tabla de posiciones (`leaderboard`) ordenada por diferencia entre victorias y derrotas.
-6. **`TaskManagerImpl.java`**: servicio propio de gestión de tareas por usuario con prioridades (`PRIORITY_LOW`, `PRIORITY_MEDIUM`, `PRIORITY_HIGH`), marcado de tareas completadas y filtrado por estado.
-7. **`RegistryAnswerImpl.java`**: permite que el Registry interrogue al nodo recién conectado mediante `getServices` para descubrir qué métodos RPC ofrece realmente y verificar más adelante si sigue vivo.
-8. **`EchoClient.java`**: cliente principal capaz de operar en tres modalidades: menú directo contra un nodo (`regOn=false, auto=0`), pruebas automáticas de regresión (`auto=1`) y cliente distribuido conectado al Registry con Round-Robin y tolerancia a fallos (`regOn=true, auto=0`).
+Dentro de `src/main/java/examples/grpcClient/` (paquete `example.grpcclient`) tenemos organizadas estas clases:
+1. `Node.java`: levanta el servidor gRPC en el puerto indicado, registra todos los servicios junto con `RegistryAnswerImpl`, imprime los métodos cargados y dispara el hilo `Register` cuando `regOn` es `true`.
+2. `Register.java`: hilo que intenta registrar el nodo en el Registry hasta 5 veces con pausas de 2 segundos e imprime el resultado de cada intento.
+3. `RegistryAnswerImpl.java`: responde al Registry con la lista de métodos gRPC activos en el nodo para el registro inicial y las comprobaciones de vida (`checkAlive`).
+4. `EchoImpl.java`: implementa `Echo.parrot`, devolviendo el mismo mensaje que envía el cliente.
+5. `JokeImpl.java`: implementa `Joke.getJoke` y `Joke.setJoke` sobre una pila sincronizada de chistes en memoria, validando que no se agreguen textos vacíos.
+6. `TimerImpl.java`: implementa `Timer` (`start`, `check`, `close` y `list`) midiendo el tiempo transcurrido con `System.nanoTime()`.
+7. `RockPaperScissorsImpl.java`: implementa `RockPaperScissors` (`play` y `leaderboard`), jugando al azar contra el usuario y ordenando el ranking por diferencia entre partidas ganadas y perdidas.
+8. `TaskManagerImpl.java`: implementa nuestro servicio propio `TaskManager` (`addTask`, `listTasks` y `completeTask`) para manejar listas de tareas con prioridades por cada usuario.
+9. `EchoClient.java`: cliente por consola que reúne el menú local directo (`regOn=false`), el modo automático de pruebas (`auto=1`) y el modo distribuido con Registry, Round-Robin y failover automático (`regOn=true`).
 
 ---
 
-## 3. Detalle Técnico de Implementación según la Rúbrica (C1, C2, C3 y C4)
+## 3. Cómo Cumplimos Cada Punto Técnico de la Rúbrica (C1, C2, C3 y C4)
 
-### 3.1. Implementación Base de gRPC, Concurrencia y Robustez (C1)
-Para garantizar que ni el servidor ni el cliente colapsen ante entradas inválidas o problemas de red, aplicamos estas medidas en todo el código:
-1. **Protección total en el servidor:** todos los métodos RPC de `TimerImpl`, `RockPaperScissorsImpl` y `TaskManagerImpl` envuelven su lógica en bloques `try/catch`. Si llega un nombre vacío, un identificador inexistente, una tarea repetida o un valor `UNRECOGNIZED` en un `enum` de Protobuf, nunca lanzamos una excepción sin capturar. En su lugar devolvemos el mensaje de respuesta correspondiente con `isSuccess = false` y una explicación clara en el campo `error`, cerrando siempre el `StreamObserver` con `onNext` y `onCompleted`.
-2. **Estado seguro para múltiples hilos:** como gRPC procesa solicitudes concurrentes en paralelo desde varios clientes, evitamos estructuras inseguras:
-   - En `TimerImpl` guardamos los tiempos de inicio con `System.nanoTime()` dentro de un `ConcurrentHashMap<String, Long>` y usamos `putIfAbsent` para impedir de forma atómica dos cronómetros con el mismo nombre.
-   - En `RockPaperScissorsImpl` almacenamos las estadísticas de cada jugador en un `ConcurrentHashMap` con contadores `AtomicInteger` para victorias y derrotas, generando la jugada del servidor con `SecureRandom`.
-   - En `TaskManagerImpl` mantenemos un `ConcurrentHashMap<String, List<Task>>` sincronizando las operaciones sobre la lista de cada propietario y generamos identificadores únicos globales mediante un `AtomicInteger`.
-3. **Cierre limpio de recursos y validación de consola en el cliente:** todos los `ManagedChannel` que abrimos (tanto el canal principal como el del Registry y los canales efímeros hacia cada nodo elegido) se cierran obligatoriamente dentro de bloques `finally` usando `shutdownNow().awaitTermination(5, TimeUnit.SECONDS)`. En la lectura de consola verificamos `readLine() == null` (fin de entrada), cadenas vacías y rangos numéricos antes de construir cualquier petición Protobuf.
+### 3.1. Implementación Base en gRPC, Concurrencia y Robustez (Criterio C1)
+1. En el lado del servidor protegimos todos los métodos gRPC de `EchoImpl`, `JokeImpl`, `TimerImpl`, `RockPaperScissorsImpl` y `TaskManagerImpl` con bloques `try/catch`. Si un cliente manda un nombre en blanco, un ID de tarea que no existe, un cronómetro repetido o un valor `UNRECOGNIZED` en un `enum`, el servidor nunca se cae ni lanza excepciones sin control: responde ordenadamente con `isSuccess = false` y explica la causa en el campo `error`.
+2. Como varios clientes o llamadas pueden golpear al mismo nodo a la vez, cuidamos que todo el estado en memoria sea thread-safe:
+   - En `TimerImpl` usamos un `ConcurrentHashMap<String, Long>` y `putIfAbsent` para que dos hilos no puedan crear el mismo timer al mismo tiempo.
+   - En `RockPaperScissorsImpl` usamos un `ConcurrentHashMap` con contadores `AtomicInteger` para las victorias y derrotas de cada jugador y `SecureRandom` para elegir piedra, papel o tijera.
+   - En `TaskManagerImpl` guardamos las tareas en un `ConcurrentHashMap<String, List<Task>>`, sincronizamos el acceso a la lista de cada usuario con `synchronized` y generamos los IDs con un `AtomicInteger` global que arranca en 1.
+3. En el lado del cliente validamos toda lectura de teclado en `EchoClient`: si el usuario presiona Enter sin escribir nada, mete texto donde va un número, pone una opción fuera de rango o cierra la entrada (`readLine() == null`), mostramos un aviso claro en español y volvemos a preguntar (o salimos limpiamente si se cerró la consola). Nunca mostramos stacktraces ni nombres de excepciones de Java en pantalla, y cerramos todos los `ManagedChannel` dentro de bloques `finally` con `shutdownNow().awaitTermination(5, TimeUnit.SECONDS)`.
 
-### 3.2. Arquitectura Dinámica de Registro y Descubrimiento de Servicios (C2)
-1. **Registro automático del nodo al arrancar:** cuando levantamos un `Node` con `regOn=true`, `Node.java` inicia el hilo `Register`. Este hilo espera 1 segundo a que el servidor gRPC del propio nodo quede escuchando y luego llama a `Registry.register` pasando el objeto `Connection`. Cuando el Registry recibe esa llamada, abre a su vez una conexión hacia el `discoveryPort` del nodo e invoca `RegistryAnswerImpl.getServices` para guardar la lista exacta de métodos RPC que ese nodo ofrece. Si el Registry todavía no estaba encendido, `Register` reintenta hasta 5 veces cada 2 segundos informando cada intento en consola, y si tras los 5 intentos no obtiene respuesta, deja un aviso claro pero el nodo sigue funcionando sin apagarse.
-2. **Descubrimiento dinámico antes de operar en el cliente:** en `EchoClient`, cuando `regOn=true` y `auto=0`, no usamos ningún puerto de servidor quemado en código. El método `discover()` ejecuta este flujo antes de presentar las opciones y después de cada operación:
-   - Llama a `getServices()` en el Registry con deadline de 5 segundos.
-   - Revisa qué servicios registrados coinciden con los prefijos que nuestro cliente sabe manejar (`services.Echo`, `services.Joke`, `services.Timer`, `services.RockPaperScissors` y `services.TaskManager`), descartando `services.Registry` o cualquier servicio ajeno.
-   - Por cada servicio soportado que esté presente, consulta `findServers(metodoRepresentativo)` (por ejemplo `services.TaskManager/addTask` o `services.Timer/start`) para obtener todas las conexiones `host:port` y los nombres de los nodos activos.
-   - Ordena las réplicas de forma determinista por host, puerto y nombre para presentar en pantalla una tabla numerada de pares `(servicio, nodo)` y permitir también refrescar en cualquier momento con la tecla `r`.
-3. **Manejo del barrido de nodos vivos del Registry:** al inspeccionar el funcionamiento de `Registry.jar` observamos que cuando un nodo se apaga y había varios registrados, su verificación interna `checkAlive()` puede devolver un estado transitorio `UNKNOWN` mientras limpia el nodo caído, o devolver `isSuccess=false` cuando quedan cero nodos activos. Nuestro cliente contempla ambos casos reintentando de forma transparente ante `Status.Code.UNKNOWN` y mostrando un mensaje amigable cuando no quedan servicios registrados, sin confundirlo con una caída del Registry.
+### 3.2. Registro Automático y Descubrimiento Dinámico con Múltiples Nodos (Criterio C2)
+1. Cuando iniciamos un nodo con `-PregOn=true`, `Register.run()` arma el mensaje `Connection` con protocolo `Grpc`, el host, el puerto y el nombre del nodo, y llama a `blockingStub.withDeadlineAfter(5, TimeUnit.SECONDS).register(req)`. Si tiene éxito imprime en consola `[Register] Nodo 'nombre' registrado en regHost:regPort como serviceHost:servicePort`. Si el Registry está apagado o falla, imprime `[Register] No se pudo contactar el Registry (intento n/5)`, espera 2 segundos y vuelve a probar hasta 5 veces. Si después del quinto intento no hubo respuesta, avisa por consola y deja al `Node` trabajando normalmente.
+2. En el cliente con `-PregOn=true` (y `auto=0`), nunca dejamos direcciones fijas de servidores. El método `discover()` consulta al Registry al arrancar, al pulsar `r` y automáticamente después de cada solicitud:
+   - Primero llama a `getServices()` con deadline de 5 segundos.
+   - De todos los métodos que devuelve el Registry, toma únicamente los cinco servicios que nuestro cliente implementa (`services.Echo`, `services.Joke`, `services.Timer`, `services.RockPaperScissors` y `services.TaskManager`) e ignora `services.Registry` o cualquier otro servicio desconocido.
+   - Para cada servicio disponible llama a `findServers()` usando su método representativo (`services.Echo/parrot`, `services.Joke/getJoke`, `services.Timer/start`, `services.RockPaperScissors/play` y `services.TaskManager/addTask`) para traer todos los nodos vivos que lo ofrecen.
+   - Si el Registry está caído al abrir el cliente o al refrescar con `r`, mostramos exactamente `No se pudo contactar el Registry` y dejamos reintentar con `r` o salir con `0` sin que el programa truene. También contemplamos el detalle interno de `Registry.jar` cuando limpia nodos caídos en `checkAlive()` (que puede lanzar un estado transitorio `UNKNOWN` o devolver `isSuccess=false` si quedan cero nodos registrados), manejándolo de forma transparente para el usuario.
 
-### 3.3. Algoritmo de Balanceo de Carga Round-Robin (C3)
-Para repartir la carga de forma equitativa y verificable entre varias instancias de servidores, implementamos la opción **`a) Automatico (round-robin)`** dentro del menú con Registry:
-1. Mantenemos en el cliente un mapa `EnumMap<SupportedService, Integer>` llamado `roundRobin`, que guarda un contador independiente por cada tipo de servicio (`Echo`, `Joke`, `Timer`, `RockPaperScissors` y `TaskManager`).
-2. Cuando el usuario entra a la opción `a`, elige el servicio que desea usar (por ejemplo `TaskManager` o `Echo`, donde se muestra cuántos nodos activos lo ofrecen) e ingresa los datos de su solicitud.
-3. El cliente toma la lista ordenada de las `N` réplicas disponibles para ese servicio, obtiene el turno actual incrementando el contador de ese servicio y calcula el índice con `pos = Math.floorMod(counter, nodes.size())`.
-4. De esta manera la primera llamada va a la réplica 1 (`localhost:8001`), la segunda va a la réplica 2 (`localhost:8002`), la tercera a la réplica 3 (o vuelve a la 1 si hay dos nodos) y así sucesivamente.
-5. Para que sea fácil comprobarlo tanto en pruebas como en el video, antes y después de ejecutar la llamada imprimimos explícitamente en consola el índice del turno y el nodo seleccionado, por ejemplo: `Round-robin TaskManager [nodo 2/2]: enviando peticion a nodo 'nodo2' (localhost:8002)` seguido de `[Peticion enviada a nodo 'nodo2' (localhost:8002)]`.
+### 3.3. Balanceo de Carga Secuencial con Round-Robin (Criterio C3)
+En el menú con Registry agregamos la opción `a) Automatico (round-robin)`, que funciona de la siguiente manera:
+1. Ordenamos todas las réplicas vivas de cada servicio con un comparador natural (`NODE_ORDER`) que ordena por nombre (`nodo1`, `nodo2`, `nodo3`...), luego por host y luego por puerto, de modo que el orden del anillo siempre sea fijo y coincida con el que vemos en pantalla.
+2. Guardamos en un mapa `EnumMap<SupportedService, NodeEntry>` llamado `lastRoundRobin` cuál fue el último nodo que atendió con éxito cada servicio, y en un conjunto `deadNodes` los nodos que hayan dejado de responder.
+3. Cada vez que pedimos una operación por Round-Robin, `nextRoundRobinNode` busca en la lista actual de nodos vivos el primer nodo que esté justo después del último que nos atendió, y cuando llega al final de la lista da la vuelta y vuelve al primero.
+4. Gracias a recorrer el anillo respecto al último nodo atendido (en vez de usar un simple módulo que se desfasaría al cambiar la cantidad de servidores), con tres nodos vivos la secuencia es siempre `nodo1 -> nodo2 -> nodo3 -> nodo1...` sin saltar ni repetir ninguno. Y si por ejemplo `nodo2` se cae después de atender a `nodo1`, se excluye a `nodo2` y la secuencia sigue exactamente en `nodo3 -> nodo1 -> nodo3...`.
+5. En cada llamada imprimimos a qué nodo se envía el turno y al terminar confirmamos en consola `Atendido por nodo 'nombre' (host:puerto)`.
 
-### 3.4. Detección de Fallos por Timeout y Tolerancia a Fallos / Failover (C4)
-1. **Detección mediante deadlines:** cada stub bloqueante en `EchoClient` se invoca aplicando `.withDeadlineAfter(5, TimeUnit.SECONDS)`. Nunca dejamos una llamada bloqueada indefinidamente esperando a un servidor colgado o desconectado.
-2. **Captura y diagnóstico:** si el nodo elegido (ya sea por número directo o por turno de Round-Robin) se apagó o no contesta dentro de los 5 segundos, gRPC lanza `StatusRuntimeException` con código `UNAVAILABLE` o `DEADLINE_EXCEEDED`. El método `handleRpcError` captura la excepción, marca el flag `nodeFailed = true` y muestra en consola `El nodo host:puerto no responde`.
-3. **Reenvío a un servidor alternativo sin perder la operación:** como refactorizamos todos los submenús (`buildAction`, `jokeMenu`, `timerMenu`, `rpsMenu`, `taskMenu`) para que capturen primero los datos del usuario y devuelvan una acción reutilizable (`Consumer<EchoClient>`), el método `executeWithFailover` conserva intacta la solicitud original. Al fallar el primer nodo:
-   - Registra la dirección caída en un conjunto `failed` para no volver a intentarla.
-   - Ofrece reintentar en otro nodo que brinde el mismo servicio.
-   - Vuelve a consultar en vivo al Registry mediante `findServers()` para obtener las réplicas supervivientes, salta cualquier dirección que ya haya fallado y ejecuta la misma petición sobre el siguiente nodo disponible.
-   - Si el nodo alternativo responde, completa la operación con éxito e indica qué nodo terminó atendiendo la solicitud. Si ningún nodo queda vivo, informa al usuario y regresa al menú principal sin cerrar el programa.
+### 3.4. Detección de Caídas por Timeout y Reintento Automático en Otro Nodo (Criterio C4)
+1. Todas las llamadas gRPC del cliente llevan `.withDeadlineAfter(5, TimeUnit.SECONDS)` para detectar tanto nodos apagados al instante (`UNAVAILABLE`) como nodos colgados que tarden más de 5 segundos (`DEADLINE_EXCEEDED`).
+2. Para no obligar al usuario a escribir dos veces sus datos cuando un servidor falla, nuestros submenús (`buildAction`, `jokeMenu`, `timerMenu`, `rpsMenu` y `taskMenu`) leen y validan primero las entradas por consola y construyen una acción `Consumer<EchoClient>` lista para ejecutarse sobre cualquier nodo.
+3. Tanto si elegimos un nodo manualmente por su número como si entramos por Round-Robin (`opción a`), la llamada pasa por `executeWithFailover`:
+   - Si el nodo elegido responde bien, imprime `Atendido por nodo 'X' (host:port)`.
+   - Si falla con `UNAVAILABLE` o `DEADLINE_EXCEEDED`, no preguntamos `s/n` ni interrumpimos la operación: imprimimos de inmediato `El nodo host:puerto no responde. Reintentando automáticamente con otro nodo...`, marcamos ese nodo como fallido para no repetirlo, volvemos a consultar `findServers` en el Registry y probamos en orden de anillo con los demás nodos restantes reenviando exactamente los mismos datos que el usuario ya había ingresado.
+   - Apenas uno de los nodos alternativos contesta, mostramos el resultado del servicio seguido de `Atendido por nodo 'X' (host:port)`. Si todos los nodos de ese servicio están caídos, mostramos `Ningún nodo disponible para el servicio X respondió. Volviendo al menú.` y regresamos al menú principal.
 
 ---
 
-## 4. Requisitos Previos y Compilación
+## 4. Requisitos e Inicialización del Proyecto
 
-Para compilar y correr el proyecto en nuestra máquina necesitaremos:
-- **JDK 21** instalado y configurado en la variable de entorno `JAVA_HOME`.
-- **Gradle 9** disponible en la terminal.
+Para inicializar y correr el proyecto necesitamos tener instalado:
+1. **JDK 21** configurado en `JAVA_HOME`.
+2. **Gradle 9** en la ruta del sistema.
 
-Antes de arrancar cualquiera de los programas por primera vez, abriremos una terminal en la carpeta raíz del proyecto y ejecutaremos la generación de clases Protobuf y la compilación completa con:
+Primero abriremos una terminal en la carpeta raíz del proyecto y compilaremos todo (esto también genera automáticamente el código Java de todos los archivos `.proto`):
 
 ```bash
 gradle build
 ```
 
-Si en algún momento queremos regenerar únicamente las clases Java a partir de los archivos `.proto`, ejecutaremos:
+Si en algún momento queremos correr únicamente la generación de código Protobuf, ejecutaremos:
 
 ```bash
 gradle generateProto
 ```
 
-> **Nota importante si usamos PowerShell en Windows:** PowerShell interpreta el signo `=` en los argumentos `-P` como separación de parámetros si no lleva comillas. Por eso, si ejecutamos los comandos en PowerShell escribiremos por ejemplo `gradle runNode "-PregOn=true" "-PservicePort=8001"`. Si usamos CMD, Git Bash o Linux/macOS podemos escribirlos con o sin comillas indistintamente. Además, al usar el cliente interactivo recomendamos añadir `--console=plain` para que la barra de progreso de Gradle no se mezcle con el menú.
+Nota útil para Windows con PowerShell: en PowerShell conviene escribir las propiedades `-P` entre comillas dobles (por ejemplo `"-PregOn=true"`), porque PowerShell corta los argumentos que llevan el signo `=`. En CMD, Git Bash, Linux o macOS funcionan igual con o sin comillas. También recomendamos agregar `--console=plain` al ejecutar `runClient` para que la barra de carga de Gradle no estorbe la lectura del menú.
 
----
-
-## 5. Guía Paso a Paso de Ejecución
-
-A continuación explicamos cómo ejecutar cada modalidad del proyecto exactamente en el orden de las tareas.
-
-### Propiedades configurables en Gradle
-En `build.gradle` disponemos de estas propiedades con sus respectivos valores por defecto:
-- `serviceHost`: dirección del nodo servidor (por defecto `localhost`).
-- `servicePort`: puerto donde escucha el nodo servidor (por defecto `8000`).
-- `registryHost`: dirección donde corre el Registry (por defecto `localhost`).
+### Parámetros disponibles en `build.gradle`
+- `serviceHost`: host del nodo cuando nos conectamos directo o al levantarlo (por defecto `localhost`).
+- `servicePort`: puerto del nodo servidor (por defecto `8000`).
+- `registryHost`: host donde escucha el Registry (por defecto `localhost`).
 - `grpcPort`: puerto gRPC del Registry (por defecto `9002`).
-- `protobufPort` y `jsonPort`: puertos secundarios del Registry (por defecto `9000` y `9001`).
-- `nodeName`: nombre identificador del nodo al registrarse (por defecto `test`).
-- `message`: texto inicial usado en la prueba de Echo del modo automático (por defecto `Hello you`).
-- `regOn`: activa o desactiva el uso del Registry con `true` o `false` (por defecto `false`).
-- `auto`: `0` para menú interactivo por consola, `1` para modo automático de pruebas (por defecto `0`).
+- `nodeName`: nombre con el que se identifica el nodo (por defecto `test`).
+- `message`: frase que usa la prueba inicial de Echo en el modo automático (por defecto `Hello you`).
+- `regOn`: `false` para modo directo sin Registry, `true` para registrar nodos y usar descubrimiento en el cliente (por defecto `false`).
+- `auto`: `0` para usar el menú interactivo, `1` para correr la secuencia automática sin intervención del usuario (por defecto `0`).
 
 ---
 
-### Escenario A: Ejecución Local Directa sin Registry (Tareas 1 y 2)
+## 5. Cómo Ejecutar Cada Programa y Probar Todas las Partes
 
-En este primer escenario probaremos un nodo y un cliente hablando directamente entre sí en `localhost:8000` con los valores predeterminados (`regOn=false`).
+### Parte 1: Modo Local Directo sin Registry (Tareas 1 y 2)
 
-1. **Inicializar el nodo servidor:** abriremos una primera terminal y ejecutaremos:
+1. Para inicializar el servidor local con los valores por defecto (`localhost:8000` y `regOn=false`), abriremos una primera terminal y ejecutaremos:
    ```bash
    gradle runNode
    ```
-   Veremos en consola la lista de todos los métodos cargados (`Echo`, `Joke`, `Timer`, `RockPaperScissors`, `TaskManager`) y el mensaje `Server running ...`.
+   Esperaremos a ver en pantalla los métodos de `Echo`, `Joke`, `Timer`, `RockPaperScissors` y `TaskManager` seguidos de `Server running ...`.
 
-2. **Ejecutar el cliente en modo interactivo (menú):** abriremos una segunda terminal y ejecutaremos:
+2. Para probar el menú interactivo directo, abriremos una segunda terminal y ejecutaremos:
    ```bash
    gradle --console=plain runClient
    ```
-   Aparecerá el menú con las opciones `1) Echo`, `2) Joke`, `3) Timer`, `4) Piedra-Papel-Tijera`, `5) Gestor de tareas (TaskManager)` y `0) Salir`. Desde ahí podremos crear tareas por usuario, iniciar y cerrar cronómetros o jugar varias partidas y revisar el leaderboard.
+   Ahí podremos entrar a cualquiera de las 5 opciones del menú (`Echo`, `Joke`, `Timer`, `Piedra-Papel-Tijera` y `Gestor de tareas`), probar entradas vacías o letras para comprobar que valida todo sin romperse, y salir con `0`.
 
-3. **Ejecutar el cliente en modo automático (`-Pauto=1`):** en la segunda terminal ejecutaremos:
+3. Para correr el modo automático completo (que llama directo a `localhost:8000` sin usar el Registry), en la segunda terminal ejecutaremos:
    ```bash
    gradle --console=plain runClient "-Pauto=1"
    ```
-   Si queremos cambiar también el mensaje de prueba del Echo, haremos:
+   Si queremos pasarle otro mensaje inicial o apuntar a otro puerto, haremos por ejemplo:
    ```bash
-   gradle --console=plain runClient "-Pauto=1" "-Pmessage=Probando todo el sistema"
+   gradle --console=plain runClient "-PservicePort=8000" "-Pauto=1" "-Pmessage=Hola desde modo auto"
    ```
-   El cliente correrá sin pedir nada por teclado todas las pruebas de `Echo`, `Joke`, `Timer` (incluyendo inicio duplicado, nombre vacío, consulta, listado y cierre), `RockPaperScissors` (varias partidas y tabla de posiciones) y `TaskManager` (creación de 3 tareas con distintas prioridades, listado general, completar una tarea, intento de completarla dos veces, id inexistente, título vacío y filtros de pendientes y hechas).
+   Veremos cómo se ejecutan en orden todas las pruebas de `Echo`, `Joke`, `Timer` (crear, intentar duplicar, nombre vacío, consultar, listar y cerrar), `RockPaperScissors` (varias jugadas, error por nombre vacío y tabla de posiciones) y `TaskManager` (3 tareas para `ana` con prioridades alta, baja y media, listado completo, completar una tarea, intentar completarla otra vez, probar un ID que no existe, probar título vacío y listar pendientes y hechas).
 
 ---
 
-### Escenario B: Red Distribuida con Registry, Múltiples Nodos y Balanceo Round-Robin (Tarea 3 - C2 y C3)
+### Parte 2: Red con Registry, Múltiples Nodos y Balanceo Round-Robin (Tarea 3 - C2 y C3)
 
-Ahora levantaremos la arquitectura distribuida completa con el servidor Registry y dos nodos servidores distintos corriendo al mismo tiempo. Necesitaremos abrir **4 terminales** en la carpeta del proyecto:
+Para montar la red completa con tres réplicas activas abriremos **5 terminales** en la carpeta del proyecto:
 
-1. **Terminal 1 - Inicializar el Registry:** primero deberemos levantar el Registry para que escuche registros en el puerto gRPC `9002`:
+1. **Terminal 1 (Registry):** primero deberemos inicializar el servidor de registro ejecutando:
    ```bash
    gradle runRegistry
    ```
-   (También funciona el alias `gradle runRegistryServer`).
+   (También podemos llamarlo con `gradle runRegistryServer`). Quedará escuchando peticiones gRPC en `localhost:9002`.
 
-2. **Terminal 2 - Levantar el primer nodo (`nodo1` en el puerto `8001`):** ejecutaremos:
+2. **Terminal 2 (`nodo1` en puerto `8001`):** levantaremos la primera instancia ejecutando:
    ```bash
    gradle runNode "-PservicePort=8001" "-PnodeName=nodo1" "-PregOn=true"
    ```
-   Al cabo de un segundo veremos en consola:
-   `[Register] Nodo 'nodo1' registrado en localhost:9002 como localhost:8001`.
+   Veremos el mensaje `[Register] Nodo 'nodo1' registrado en localhost:9002 como localhost:8001`.
 
-3. **Terminal 3 - Levantar el segundo nodo (`nodo2` en el puerto `8002`):** ejecutaremos:
+3. **Terminal 3 (`nodo2` en puerto `8002`):** levantaremos la segunda instancia ejecutando:
    ```bash
    gradle runNode "-PservicePort=8002" "-PnodeName=nodo2" "-PregOn=true"
    ```
-   Veremos igualmente la confirmación de registro como `localhost:8002`. Si queremos sumar un tercer nodo en el puerto `8003`, basta con abrir otra terminal cambiando `servicePort=8003` y `nodeName=nodo3`.
 
-4. **Terminal 4 - Iniciar el cliente conectado al Registry:** ejecutaremos:
+4. **Terminal 4 (`nodo3` en puerto `8003`):** levantaremos la tercera instancia ejecutando:
+   ```bash
+   gradle runNode "-PservicePort=8003" "-PnodeName=nodo3" "-PregOn=true"
+   ```
+
+5. **Terminal 5 (Cliente con Registry):** iniciaremos el cliente conectado al Registry ejecutando:
    ```bash
    gradle --console=plain runClient "-PregOn=true"
    ```
-   Veremos que el cliente consulta al Registry y despliega las 10 combinaciones numeradas `(servicio, nodo)` repartidas entre `nodo1` (`localhost:8001`) y `nodo2` (`localhost:8002`), además de las opciones `a) Automatico (round-robin)`, `r) Refrescar lista` y `0) Salir`.
+   El cliente consultará al Registry y nos mostrará la lista numerada con los 5 servicios soportados multiplicados por los 3 nodos (`nodo1`, `nodo2` y `nodo3`), junto con `a) Automatico (round-robin)`, `r) Refrescar lista` y `0) Salir`.
 
-5. **Probar selección directa y balanceo Round-Robin:**
-   - Si escribimos un número de la lista (por ejemplo el correspondiente a `TaskManager - nodo 'nodo2' localhost:8002`), la petición irá exclusivamente a esa instancia.
-   - Si escribimos `a`, elegimos un servicio (por ejemplo `1` para `Echo` o `5` para `TaskManager`) y repetimos la operación varias veces seguidas, comprobaremos en consola cómo la primera solicitud es atendida por `nodo1 (localhost:8001)`, la segunda pasa automáticamente a `nodo2 (localhost:8002)`, la tercera regresa a `nodo1 (localhost:8001)` y así sucesivamente.
+6. **Cómo comprobar el Round-Robin:**
+   - En la Terminal 5 escribiremos `a`, elegiremos por ejemplo `1` (`Echo`) o `5` (`TaskManager`) y haremos cuatro llamadas seguidas.
+   - Veremos en pantalla que la primera sale con `Atendido por nodo 'nodo1' (localhost:8001)`, la segunda con `Atendido por nodo 'nodo2' (localhost:8002)`, la tercera con `Atendido por nodo 'nodo3' (localhost:8003)` y la cuarta vuelve exactamente a `Atendido por nodo 'nodo1' (localhost:8001)`.
 
 ---
 
-### Escenario C: Prueba de Tolerancia a Fallos y Reintento en Vivo (Tarea 3 - C4)
+### Parte 3: Cómo Probar la Tolerancia a Fallos y el Registry Caído (Tarea 3 - C4)
 
-Con las terminales del Escenario B encendidas y el menú del cliente abierto en la Terminal 4 mostrando en pantalla tanto a `nodo1` como a `nodo2`, haremos lo siguiente para comprobar la tolerancia a fallos:
+Aprovechando las terminales abiertas de la Parte 2, haremos tres pruebas rápidas para verificar la tolerancia a fallos:
 
-1. **Simular la caída de un servidor:** iremos a la **Terminal 2** (donde corre `nodo1` en el puerto `8001`) y lo detendremos con `Ctrl + C`, sin refrescar todavía el menú del cliente.
-2. **Invocar al nodo recién caído:** en la **Terminal 4** del cliente elegiremos un número que apunte a `nodo1` (por ejemplo `1) Echo - nodo 'nodo1' localhost:8001`, o mediante `a` cuando sea el turno de `nodo1`) e ingresaremos los datos que nos pida el submenú.
-3. **Verificar detección y failover:**
-   - El cliente intentará conectarse a `localhost:8001` y detectará inmediatamente el fallo mostrando `El nodo localhost:8001 no responde`.
-   - Nos preguntará si deseamos reintentar con otro nodo que ofrezca ese mismo servicio (`s/n`). Al responder `s`, el cliente consultará en vivo al Registry mediante `findServers`, descartará el nodo caído y reenviará automáticamente nuestra misma petición hacia `nodo2` (`localhost:8002`), mostrándonos la respuesta exitosa sin habernos hecho volver a escribir los datos.
-   - Al regresar de forma automática al menú principal, veremos que la lista refrescada ya muestra únicamente las entradas de `nodo2`.
+1. **Caída de un nodo durante Round-Robin o selección directa:**
+   - Con el menú del cliente ya visible en la Terminal 5, iremos a la **Terminal 3** (donde corre `nodo2` en `8002`) y lo apagaremos con `Ctrl + C`.
+   - En la Terminal 5 haremos una llamada que apunte a `nodo2` (ya sea eligiendo su número directo en la lista o entrando con `a` cuando sea el turno de `nodo2`) y escribiremos los datos del servicio.
+   - Veremos al instante:
+     `El nodo localhost:8002 no responde. Reintentando automáticamente con otro nodo...`
+   - Sin volver a pedirnos los datos ni preguntarnos nada, el cliente consultará `findServers` en el Registry, saltará `localhost:8002`, ejecutará la operación en `nodo3` e imprimirá `Atendido por nodo 'nodo3' (localhost:8003)`. Si seguimos haciendo llamadas con `a`, comprobaremos que la rotación continúa limpia solo entre `nodo1` y `nodo3` (`nodo1 -> nodo3 -> nodo1...`).
 
-### Prueba adicional: Arranque de un Nodo con el Registry apagado
-Si apagamos el Registry y levantamos un nodo con `gradle runNode "-PservicePort=8005" "-PnodeName=nodo5" "-PregOn=true"`, veremos en la consola del nodo los 5 intentos espaciados por 2 segundos (`[Register] No se pudo contactar el Registry (intento 1/5)` hasta `5/5`). Si encendemos el Registry antes de que terminen los intentos, el nodo se registrará solo en el siguiente reintento. Si no lo encendemos, imprimirá el aviso final y el nodo quedará igualmente operativo aceptando clientes directos en el puerto `8005`.
+2. **Caída del Registry con el cliente abierto:**
+   - Iremos a la **Terminal 1** y detendremos el Registry con `Ctrl + C`.
+   - En la Terminal 5 presionaremos `r` para refrescar (o abriremos un cliente nuevo con `gradle --console=plain runClient "-PregOn=true"`).
+   - Veremos en pantalla `No se pudo contactar el Registry` sin ninguna excepción de Java, permitiéndonos volver a intentar con `r` cuando lo encendamos de nuevo o salir con `0`.
+
+3. **Arranque de un nodo cuando el Registry está apagado:**
+   - Con el Registry apagado, ejecutaremos en otra terminal `gradle runNode "-PservicePort=8005" "-PnodeName=nodo5" "-PregOn=true"`.
+   - Veremos los cinco intentos cada 2 segundos (`[Register] No se pudo contactar el Registry (intento 1/5)` hasta `5/5`). Si prendemos el Registry a mitad de los intentos se registrará solo, y si no lo prendemos mostrará el aviso final y el servidor seguirá corriendo sin caerse.

@@ -20,36 +20,23 @@ public class TestJson {
       e.printStackTrace();
     }
   }
-  
+
   public static void main(String[] args) throws IOException {
-    // base empty check
     Execute(getServices());
-
-    // Register Self
     Execute(register("Json", "localhost", 80, 10020));
-    // get thread's services
     Execute(getServices());
-    // get random
     Execute(findServer("random"));
-    // get all random
     Execute(findServers("random"));
 
-    // Register Self
     Execute(register("Json", "localhost", 81, 10021));
-    // get thread's services
     Execute(getServices());
-    // get random
     Execute(findServer("services.Joke/setJoke"));
-    // get all random
     Execute(findServers("random"));
 
-    // get tictac
     Execute(findServer("tictac"));
-
-    // get does not exist
     Execute(findServer("asdf"));
   }
-  
+
   public static JSONObject read(InputStream in) throws IOException {
     BufferedReader reader = new BufferedReader(new InputStreamReader(in));
     String line = reader.readLine();
@@ -57,7 +44,7 @@ public class TestJson {
     JSONObject response = new JSONObject(tokener);
     return response;
   }
-  
+
   public static void send(OutputStream out, JSONObject request) throws IOException {
     PrintWriter writer = new PrintWriter(out, true);
     writer.println(request.toString());
